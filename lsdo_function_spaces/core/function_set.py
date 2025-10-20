@@ -701,11 +701,22 @@ class FunctionSet:
             while True:
                 options['grid_search_density_parameter'] = grid_search_density_parameter
 
-                squared_distances = get_projection_squared_distances(points, self.evaluate(parametric_coordinates, non_csdl=True), direction)
+                squared_distances_magnitude = get_projection_squared_distances(points, self.evaluate(parametric_coordinates, non_csdl=True), direction=None)
 
-                # Get the indices of the points that are not within the projection tolerance
-                indices = np.where(squared_distances > projection_tolerance**2)[0]
+                if direction is not None:
+                    squared_distances_projection = get_projection_squared_distances(points, self.evaluate(parametric_coordinates, non_csdl=True), direction)
 
+                # Get the indices of the points that are not within the projection tolerance 
+                # (for the direction case, consider points that are further than tolerance_factor*tolerance_factor*projection_tolerance as unconverged. 
+                # This may be useful for cases where the point gets projected to another surface - that is, the perpendicular direction is within tolerance,
+                # but the magnitude is completely off).
+                direction_tolerance_factor = 100
+                if direction is None:
+                    indices = np.where(squared_distances_magnitude > projection_tolerance**2)[0]
+                else:
+                    indices = np.where(np.logical_or((squared_distances_magnitude  > (projection_tolerance*direction_tolerance_factor)**2),
+                                                     (squared_distances_projection > projection_tolerance**2)))[0]
+                
                 if len(indices) == 0:
                     break
 
