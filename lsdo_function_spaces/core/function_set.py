@@ -697,7 +697,7 @@ class FunctionSet:
         if projection_tolerance is not None:
 
             grid_search_density_parameter *= 1.5
-
+            num_workers_refine             = num_workers
             while True:
                 options['grid_search_density_parameter'] = grid_search_density_parameter
 
@@ -718,7 +718,37 @@ class FunctionSet:
                 else:
                     direction_indices = direction[indices].copy()
 
-                refined_parametric_coordinates = find_best_surface_chunked(points[indices], direction_indices, functions=self.functions, options=options)
+                # Attempt at using multi-threading for the refinement... Better than nothing, hopefully.
+                if num_workers_refine > 1 and len(indices) > 1:
+                    # Reduce the number of workers at each refinement level to reduce the memory requirements
+                    num_workers_refine   = min(int(num_workers_refine//1.5), len(indices))
+                    print(f'(Using {num_workers_refine} threads for this refinement level)')
+
+                    chunks_refine  = np.array_split(points[indices].copy(), num_workers_refine)
+                    functions_copy = [self.functions]*num_workers_refine
+                    options_copy   = [options]*num_workers_refine
+            
+                    if direction_indices is None:
+                        direction_indices_chunks = [None]*num_workers_refine
+
+                    elif direction_indices.ndim == 1:
+                        direction_indices_chunks = [direction]*num_workers_refine
+
+                    elif direction_indices.shape[0] == points[indices].shape[0]:
+                        direction_indices_chunks = np.array_split(direction_indices, num_workers_refine)
+                    
+                    else:
+                        raise valueError('Direction must be a single vector, or an array of vectors the same dimension as the supplied points.')
+
+                    with concurrent.futures.ProcessPoolExecutor(max_workers=num_workers_refine) as executor:
+                        results = executor.map(find_best_surface_chunked, chunks_refine, direction_indices_chunks, functions_copy, options_copy)
+
+                    refined_parametric_coordinates = []
+                    for result in results:
+                        refined_parametric_coordinates.extend(result)
+                ##
+                else:
+                    refined_parametric_coordinates = find_best_surface_chunked(points[indices], direction_indices, functions=self.functions, options=options)
 
                 for i, index in enumerate(indices):
                     parametric_coordinates[index] = refined_parametric_coordinates[i]
