@@ -1,6 +1,6 @@
 from __future__ import annotations
 from dataclasses import dataclass
-import csdl_alpha as csdl
+import csdl_alpha as csdl # type: ignore
 import numpy as np
 import numpy.typing as npt
 import scipy.sparse as sps
@@ -17,7 +17,7 @@ from typing import Optional, Union, Sequence
 import lsdo_function_spaces as lfs
 from lsdo_function_spaces.utils.internal_utilities import get_projection_squared_distances
 
-def find_best_surface_chunked(chunk, functions:dict[lfs.Function]=None, options=None):
+def find_best_surface_chunked(chunk, direction_chunk=None, functions:dict[lfs.Function]=None, options=None):
     # New approach - 2 stages: 
     # 1. Find lower bound of error for each surface via very fast method (eg. bounding box)
     # 2. Project point onto surfaces in order of increasing lower bound of error; 
@@ -38,15 +38,33 @@ def find_best_surface_chunked(chunk, functions:dict[lfs.Function]=None, options=
 
     priority_inds = options['priority_inds']
     priority_eps = options['priority_eps']
+    
+    if direction_chunk is None:
+        direction_chunk = None
+    elif direction_chunk.ndim == 1:
+        direction_chunk = direction_chunk/np.linalg.norm(direction_chunk)
+    else:
+        direction_chunk = direction_chunk/np.linalg.norm(direction_chunk, axis=1)[:, None]
 
-    direction = options['direction']/np.linalg.norm(options['direction']) if options['direction'] is not None else None
-    extrema = options['extrema']
-    projection_tolerance = options['projection_tolerance']
-    grid_search_evaluation_cutoff = options['grid_search_evaluation_cutoff']
+    extrema                        = options['extrema']
+    projection_tolerance           = options['projection_tolerance']
+    grid_search_evaluation_cutoff  = options['grid_search_evaluation_cutoff']
     grid_search_subtraction_cutoff = options['grid_search_subtraction_cutoff']
 
+    # This is a filter value to determine whether a point is better than another if the projection tolerance is specified
+    eps                            = 1e-3*projection_tolerance if projection_tolerance is not None else 1e-9
 
-    for point in chunk:
+
+    for point_i in range(chunk.shape[0]):
+        point     = chunk[point_i, :]
+
+        if direction_chunk is None:
+            direction = None
+        elif direction_chunk.ndim == 1:
+            direction = direction_chunk
+        else:
+            direction = direction_chunk[point_i, :]
+
         if extrema:
             n = list(functions.values())[0].space.num_parametric_dimensions
             extrema_parametric = np.array(list(itertools.product([0., 1.], repeat=n)))
@@ -90,7 +108,7 @@ def find_best_surface_chunked(chunk, functions:dict[lfs.Function]=None, options=
             # project onto the first surface
             best_surface = sorted_surfaces[0]
             function = functions[best_surface]
-            best_coord = function.project(point.reshape(1,-1), direction=options['direction'], grid_search_density_parameter=options['grid_search_density_parameter'],
+            best_coord = function.project(point.reshape(1,-1), direction=direction, grid_search_density_parameter=options['grid_search_density_parameter'],
                                         max_newton_iterations=options['max_newton_iterations'], newton_tolerance=options['newton_tolerance'], 
                                         projection_tolerance=projection_tolerance, grid_search_evaluation_cutoff=grid_search_evaluation_cutoff,
                                         grid_search_subtraction_cutoff=grid_search_subtraction_cutoff, do_pickles=False)
@@ -103,7 +121,8 @@ def find_best_surface_chunked(chunk, functions:dict[lfs.Function]=None, options=
                 displacement = (point - function_value).reshape((-1,))
                 best_error = (np.linalg.norm(np.cross(displacement, direction)), np.linalg.norm(displacement)) # (directed distance, total distance)
 
-            for name in sorted_surfaces:
+            for name in sorted_surfaces[1:]:
+
                 function = functions[name]
                 bound = lower_bounds[name]
                 # TODO: TEMPORARY DISABLING THE BREAK BECAUSE I'M RUNNING INTO AN ERROR WHEN I HAVE A SPARSE SET OF COEFFICIENTS
@@ -115,7 +134,7 @@ def find_best_surface_chunked(chunk, functions:dict[lfs.Function]=None, options=
                     if bound > best_error[0]:
                         projections_skipped += len(sorted_surfaces) - sorted_surfaces.index(name)
                         break
-                parametric_coordinate = function.project(point.reshape(1,-1), direction=options['direction'], grid_search_density_parameter=options['grid_search_density_parameter'],
+                parametric_coordinate = function.project(point.reshape(1,-1), direction=direction, grid_search_density_parameter=options['grid_search_density_parameter'],
                                                         max_newton_iterations=options['max_newton_iterations'], newton_tolerance=options['newton_tolerance'], 
                                                         projection_tolerance=projection_tolerance, grid_search_evaluation_cutoff=grid_search_evaluation_cutoff,
                                                         grid_search_subtraction_cutoff=grid_search_subtraction_cutoff,  do_pickles=False)
@@ -126,20 +145,38 @@ def find_best_surface_chunked(chunk, functions:dict[lfs.Function]=None, options=
                         error = error - priority_eps
                     if error < best_error:
                         best_surface = name
-                        best_coord = parametric_coordinate
-                        best_error = error
+                        best_coord   = parametric_coordinate
+                        best_error   = error
                 else:
                     function_value = function.evaluate(parametric_coordinate, coefficients=function.coefficients.value)
-                    displacement = (point - function_value).reshape((-1,))
-                    error = (np.linalg.norm(np.cross(displacement, direction)), np.linalg.norm(displacement))
+                    displacement   = (point - function_value).reshape((-1,))
+                    error          = [np.linalg.norm(np.cross(displacement, direction)), np.linalg.norm(displacement)]
                     if name in priority_inds:
                         error[0] = error[0] - priority_eps
                         error[1] = error[1] - priority_eps
                     # TODO: make the 1e-6 a parameter
-                    if error[0] < best_error[0]*(1 + 1e-6) and error[1] < best_error[1]:
+                    
+                    # if error[1] < best_error[1]:
+                    #     best_surface = name
+                    #     best_coord = parametric_coordinate
+                    #     best_error = error
+
+                    if error[1] + eps < best_error[1]:
                         best_surface = name
-                        best_coord = parametric_coordinate
-                        best_error = error 
+                        best_coord   = parametric_coordinate
+                        best_error   = error
+                    elif abs(error[1] - best_error[1]) <= eps and error[0] < best_error[0]:#error[0] < best_error[0]*(1 + 1e-6) and error[1] < best_error[1]:
+                        best_surface = name
+                        best_coord   = parametric_coordinate
+                        best_error   = error
+
+            if direction is None:
+                if best_error > 1e-1:
+                    print(f'Point {point}, best_surface {best_surface}, best_error {best_error}')
+            else:
+                if best_error[1] > 1e-1: 
+                    print(f'Point {point}, best_surface {best_surface}, best_error {best_error}')
+            
             results.append((best_surface, best_coord))
 
     # print(f"Projections performed: {projections_performed}")
@@ -602,7 +639,7 @@ class FunctionSet:
         if priority_inds is None:
             priority_inds = []
 
-        options = {'direction': direction, 'grid_search_density_parameter': grid_search_density_parameter,
+        options = {'grid_search_density_parameter': grid_search_density_parameter,
                    'max_newton_iterations': max_newton_iterations, 'newton_tolerance': newton_tolerance,
                    'projection_tolerance': None, 'extrema': extrema,
                    'priority_inds': priority_inds, 'priority_eps': priority_eps,
@@ -623,6 +660,20 @@ class FunctionSet:
         # Divide the points into chunks and run in parallel
         if num_workers > 1:
             chunks = np.array_split(points, num_workers)
+            
+            # Check to see if direction is supplied as an array of vectors the size of the points
+            if direction is None:
+                direction_chunks = [None]*num_workers
+
+            elif direction.ndim == 1:
+                direction_chunks = [direction]*num_workers
+
+            elif direction.shape[0] == points.shape[0]:
+                direction_chunks = np.array_split(direction, num_workers)
+            
+            else:
+                raise valueError('Direction must be a single vector, or an array of vectors the same dimension as the supplied points.')
+
 
             global global_functions
             global_functions = self.functions
@@ -633,13 +684,13 @@ class FunctionSet:
             # results = pool.map(find_best_surface_chunked, chunks)
 
             with concurrent.futures.ProcessPoolExecutor(max_workers=num_workers) as executor:
-                results = executor.map(find_best_surface_chunked, chunks)
+                results = executor.map(find_best_surface_chunked, chunks, direction_chunks)
 
             parametric_coordinates = []
             for result in results:
                 parametric_coordinates.extend(result)
         else:
-            parametric_coordinates = find_best_surface_chunked(points, self.functions, options)
+            parametric_coordinates = find_best_surface_chunked(points, direction, functions=self.functions, options=options)
 
 
         # ----- If projection tolerance is not None, refine the projection for the necessary points -----
@@ -660,7 +711,15 @@ class FunctionSet:
 
                 print(f'refining to {grid_search_density_parameter} for {len(indices)} points')
 
-                refined_parametric_coordinates = find_best_surface_chunked(points[indices], self.functions, options)
+                if direction is None:
+                    direction_indices = None
+                elif direction.ndim == 1:
+                    direction_indices = direction.copy()
+                else:
+                    direction_indices = direction[indices].copy()
+
+                refined_parametric_coordinates = find_best_surface_chunked(points[indices], direction_indices, functions=self.functions, options=options)
+
                 for i, index in enumerate(indices):
                     parametric_coordinates[index] = refined_parametric_coordinates[i]
 
@@ -716,7 +775,7 @@ class FunctionSet:
             # name_space += f'_{function_index}_{str(coefficients)}_{str(degree)}_{str(coeff_shape)}_{str(knot_vectors_norm)}'
             name_space += f'_{function_index}_{str(coefficients)}_{str(coeff_shape)}'
         
-        long_name_space = name_space + f'_{str(points)}_{str(direction)}_{grid_search_density_parameter}_{max_newton_iterations}_{newton_tolerance}_{projection_tolerance}_{extrema}_{priority_inds}_{priority_eps}'
+        long_name_space = name_space + f'_{str(points)}_{grid_search_density_parameter}_{max_newton_iterations}_{newton_tolerance}_{projection_tolerance}_{extrema}_{priority_inds}_{priority_eps}'
         if projection_tolerance is not None:
             long_name_space += f'_{grid_search_density_cutoff}'
 
