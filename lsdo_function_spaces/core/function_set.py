@@ -613,17 +613,27 @@ class FunctionSet:
 
         if isinstance(points, csdl.Variable):
             points = points.value
+
+        import copy
+
+        original_options = {
+                        'points': points,
+                        'direction': direction,
+                        'grid_search_density_parameter': grid_search_density_parameter,
+                        'max_newton_iterations': max_newton_iterations,
+                        'newton_tolerance': newton_tolerance,
+                        'projection_tolerance': projection_tolerance,
+                        'extrema': extrema,
+                        'priority_inds': priority_inds,
+                        'priority_eps': priority_eps,
+                        'grid_search_density_cutoff': grid_search_density_cutoff
+                    }
         
-        output = self._check_whether_to_load_projection(points, direction, 
-                                                        grid_search_density_parameter, 
-                                                        max_newton_iterations, 
-                                                        newton_tolerance,
-                                                        projection_tolerance,
-                                                        extrema,
-                                                        priority_inds, priority_eps,
-                                                        force_reprojection,
-                                                        grid_search_density_cutoff)
-        if isinstance(output, list):
+        original_options = copy.deepcopy(original_options)
+        
+        output = self._projection_io(**original_options, force_reprojection=force_reprojection)
+        
+        if output is not None:
             parametric_coordinates = output
             if plot:
                 projection_results = self.evaluate(parametric_coordinates).value
@@ -633,8 +643,6 @@ class FunctionSet:
                 plotting_elements.append(lfs.plot_points(projection_results, color='#ff0000', size=5, show=False))
                 self.plot(opacity=0.3, additional_plotting_elements=plotting_elements, show=True)
             return parametric_coordinates
-        else:
-            name_space_dict, long_name_space = output
             
         if priority_inds is None:
             priority_inds = []
@@ -772,18 +780,9 @@ class FunctionSet:
                     print(f"{len(indices)} points were not within the projection tolerance of {projection_tolerance}.")
                     print('--'*50)
                     break
-
-        characters = string.ascii_letters + string.digits  # Alphanumeric characters
-        # Generate a random string of the specified length
-        random_string = ''.join(random.choice(characters) for _ in range(6))
-        projections_folder = 'stored_files/projections'
-        name_space_file_path = projections_folder + '/name_space_dict.pickle'
-        name_space_dict[long_name_space] = random_string
-        with open(name_space_file_path, 'wb+') as handle:
-            pickle.dump(name_space_dict, handle, protocol=pickle.HIGHEST_PROTOCOL)
-
-        with open(projections_folder + f'/{random_string}.pickle', 'wb+') as handle:
-            pickle.dump(parametric_coordinates, handle, protocol=pickle.HIGHEST_PROTOCOL)
+        
+        # Cache the parametric coordiantes
+        self._projection_io(**original_options, force_reprojection=force_reprojection, parametric_coordinates=parametric_coordinates)
 
         if plot:
             projection_results = self.evaluate(parametric_coordinates).value
@@ -794,6 +793,63 @@ class FunctionSet:
             self.plot(opacity=0.3, additional_plotting_elements=plotting_elements, show=True)
 
         return parametric_coordinates
+
+    def _projection_io(self, points, direction, grid_search_density_parameter, 
+                       max_newton_iterations, newton_tolerance, projection_tolerance, 
+                       extrema, priority_inds, priority_eps, 
+                       force_reprojection, grid_search_density_cutoff, 
+                       parametric_coordinates=None, projections_folder='storage/projections'):
+
+        name_space = f'{self.name}'
+
+        for function_index, function in self.functions.items():
+            function_space = function.space
+            coefficients   = function.coefficients.value
+            coeff_shape    = function_space.coefficients_shape
+            name_space    += f'_{function_index}_{str(coefficients)}_{str(coeff_shape)}'
+
+        input_dict = {
+                        'points': points.astype(np.float64).tobytes(),
+                        'direction': direction.astype(np.float64).tobytes() if direction is not None else 0,
+                        'grid_search_density_parameter': grid_search_density_parameter,
+                        'max_newton_iterations': max_newton_iterations,
+                        'newton_tolerance': newton_tolerance,
+                        'projection_tolerance': projection_tolerance,
+                        'extrema': extrema,
+                        'priority_inds': priority_inds,
+                        'priority_eps': priority_eps,
+                        'grid_search_density_cutoff': grid_search_density_cutoff,
+                        'name_space': name_space
+                    }
+
+        # Determine hash for file            
+        import hashlib
+
+        canonical   = repr(sorted(input_dict.items())).encode('utf-8')
+        hash_object = hashlib.sha256(canonical)
+        hash_hex    = hash_object.hexdigest()
+
+        projection_file_path = Path(projections_folder)/f'{hash_hex}.pickle'
+
+        # Look for file with parametric coordinates
+        if parametric_coordinates is None:
+            if projection_file_path.is_file() and not force_reprojection:
+                with open(projection_file_path, 'rb') as handle:
+                    parametric_coordinates = pickle.load(handle)
+                    return parametric_coordinates
+
+            else:
+                Path(projections_folder).mkdir(parents=True, exist_ok=True)
+                return None
+
+
+        # Write parametric coordinates to file
+        # TODO: Make sure there is a return. Would have to make it distinct from the other cases.
+        else:
+            with open(projection_file_path, 'wb+') as handle:
+                pickle.dump(parametric_coordinates, handle, protocol=pickle.HIGHEST_PROTOCOL)
+
+
 
     def _check_whether_to_load_projection(self, points:np.ndarray, direction:np.ndarray=None, grid_search_density_parameter:int=1,
                                           max_newton_iterations:int=100, newton_tolerance:float=1e-6, projection_tolerance:float=None, 
