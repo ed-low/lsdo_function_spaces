@@ -107,8 +107,8 @@ def find_best_surface_chunked(chunk, direction_chunk=None, functions:dict[lfs.Fu
 
             # project onto the first surface
             best_surface = sorted_surfaces[0]
-            function = functions[best_surface]
-            best_coord = function.project(point.reshape(1,-1), direction=direction, grid_search_density_parameter=options['grid_search_density_parameter'],
+            function     = functions[best_surface]
+            best_coord   = function.project(point.reshape(1,-1), direction=direction, grid_search_density_parameter=options['grid_search_density_parameter'],
                                         max_newton_iterations=options['max_newton_iterations'], newton_tolerance=options['newton_tolerance'], 
                                         projection_tolerance=projection_tolerance, grid_search_evaluation_cutoff=grid_search_evaluation_cutoff,
                                         grid_search_subtraction_cutoff=grid_search_subtraction_cutoff, do_pickles=False)
@@ -559,7 +559,7 @@ class FunctionSet:
         return new_function_set
 
     def project(self, points:npt.NDArray[np.float64], num_workers:int=None, direction:npt.NDArray[np.float64]=None, grid_search_density_parameter:int=1, 
-                max_newton_iterations:int=100, newton_tolerance:float=1e-6, projection_tolerance:float=None, plot:bool=False,
+                max_newton_iterations:int=100, newton_tolerance:float=1e-6, projection_tolerance:float=None, plot:bool=False, interactive:bool=True,
                 extrema=False, force_reprojection=False, priority_inds:Optional[list[int]]=None, priority_eps:float=1e-3,
                 grid_search_evaluation_cutoff:Optional[float]=None, grid_search_subtraction_cutoff:Optional[float]=None,
                 grid_search_density_cutoff:int=50) -> list[tuple[int, npt.NDArray[np.float64]]]:
@@ -641,7 +641,7 @@ class FunctionSet:
                 plotting_elements.append(lfs.plot_points(points, color='#00ff00', size=10, opacity=0.6, show=False))
                 # plotting_elements.append(lfs.plot_points(projection_results, color='#F5F0E6', size=10, show=False))
                 plotting_elements.append(lfs.plot_points(projection_results, color='#ff0000', size=5, show=False))
-                self.plot(opacity=0.3, additional_plotting_elements=plotting_elements, show=True)
+                self.plot(opacity=0.3, additional_plotting_elements=plotting_elements, show=True, interactive=interactive)
             return parametric_coordinates
             
         if priority_inds is None:
@@ -790,7 +790,7 @@ class FunctionSet:
             plotting_elements.append(lfs.plot_points(points, color='#00ff00', size=10, opacity=0.6, show=False))
             # plotting_elements.append(lfs.plot_points(projection_results, color='#F5F0E6', size=10, show=False))
             plotting_elements.append(lfs.plot_points(projection_results, color='#ff0000', size=5, show=False))
-            self.plot(opacity=0.3, additional_plotting_elements=plotting_elements, show=True)
+            self.plot(opacity=0.3, additional_plotting_elements=plotting_elements, show=True, interactve=interactive)
 
         return parametric_coordinates
 
